@@ -1,0 +1,93 @@
+import os
+from langchain_community.document_loaders import PyPDFLoader
+from langchain_community.vectorstores import Chroma
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import PromptTemplate
+from langchain_core.runnables import RunnablePassthrough
+from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+
+class PaperCompareRAG:
+
+  def __init__(
+      self, persist_directory: str = "./vector_db", api_key: str = None
+  ):
+    """初始化 RAG 管道，設定 OpenAI API 與向量資料庫路徑"""
+    if api_key:
+      os.environ["OPENAI_API_KEY"] = api_key
+
+    self.persist_directory = persist_directory
+    self.embeddings = OpenAIEmbeddings()
+    self.text_splitter = RecursiveCharacterTextSplitter(
+        chunk_size=1000, chunk_overlap=200
+    )
+
+  def process_pdfs(self, pdf_paths: list[str]):
+    """讀取多篇 PDF 論文，進行切塊並建立向量資料庫 (Chroma)"""
+    all_docs = []
+    for path in pdf_paths:
+      if os.path.exists(path):
+        loader = PyPDFLoader(path)
+        docs = loader.load()
+        for doc in docs:
+          doc.metadata["source_file"] = os.path.basename(path)
+        all_docs.extend(docs)
+
+    split_docs = self.text_splitter.split_documents(all_docs)
+
+    self.vectorstore = Chroma.from_documents(
+        documents=split_docs,
+        embedding=self.embeddings,
+        persist_directory=self.persist_directory,
+    )
+    return len(split_docs)
+
+  def generate_comparison_matrix(self, query: str) -> tuple[str, list]:
+    """根據使用者問題，結合多篇論文內容生成比對結果與摘要（使用 LCEL 新架構）"""
+    if not hasattr(self, "vectorstore"):
+      return (
+          "尚未載入或處理任何 PDF 論文，請先上傳 PDF 並建立向量資料庫。",
+          [],
+      )
+
+    retriever = self.vectorstore.as_retriever(
+        search_type="similarity", search_kwargs={"k": 5}
+    )
+
+    # 取得關聯的文件來源
+    source_documents = retriever.invoke(query)
+
+    # 定義 System 1 的基礎 Prompt（刻意維持簡單，以暴露潛在的上下文遺失或幻覺）
+    prompt_template = """
+    你是一個學術文獻比較助手。請根據以下檢索到的論文內容片段，回答使用者的問題。
+    如果資料不足無法回答，請誠實告知，不要憑空捏造數據。
+
+    【檢索到的論文片段】
+    {context}
+
+    【使用者問題】
+    {question}
+
+    【輸出格式要求】
+    請嘗試整理出清晰的重點，若適用，請用表格或條列式進行多維度比較。
+    """
+    prompt = PromptTemplate.from_template(prompt_template)
+
+    # 使用 ChatOpenAI
+    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.2)
+
+    # 組合檢索內容的輔助函式
+    def format_docs(docs):
+      return "\n\n".join(doc.page_content for doc in docs)
+
+    # 建立 LCEL 執行鏈
+    rag_chain = (
+        {"context": retriever | format_docs, "question": RunnablePassthrough()}
+        | prompt
+        | llm
+        | StrOutputParser()
+    )
+
+    response_result = rag_chain.invoke(query)
+    return response_result, source_documents
