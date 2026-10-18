@@ -13,12 +13,27 @@ st.markdown(
     "> **[System 1 快速原型]** 上傳多篇學術 PDF 論文，讓 AI 自動進行跨論文的內容摘要與多維度比較。"
 )
 
-# 側邊欄：API Key 與 檔案上傳
+# 側邊欄：Cloudflare 設定與檔案上傳
 with st.sidebar:
-  st.header("⚙️ 系統設定")
-  api_key_input = st.text_input(
-      "請輸入 OpenAI API Key", type="password", help="用於呼叫 LLM 進行比對"
-  )
+  st.header("⚙️ 系統與雲端設定")
+  use_cloudflare = st.checkbox("使用 Cloudflare 代理端點", value=True)
+
+  if use_cloudflare:
+    cf_account_id = st.text_input(
+        "Cloudflare Account ID",
+        type="default",
+        help="輸入你的 Cloudflare 帳戶 ID",
+    )
+    cf_api_key = st.text_input(
+        "Cloudflare API Token",
+        type="password",
+        help="輸入你的 Cloudflare API Key Token",
+    )
+  else:
+    cf_account_id = None
+    cf_api_key = st.text_input(
+        "OpenAI API Key", type="password", help="直接使用 OpenAI API Key"
+    )
 
   st.header("📁 上傳學術論文 (PDF)")
   uploaded_files = st.file_uploader(
@@ -32,13 +47,14 @@ if "rag_system" not in st.session_state:
   st.session_state.rag_system = None
 
 if initialize_btn:
-  if not api_key_input:
+  if use_cloudflare and (not cf_account_id or not cf_api_key):
+    st.error("請完整填寫 Cloudflare Account ID 與 API Token！")
+  elif not use_cloudflare and not cf_api_key:
     st.error("請先輸入 OpenAI API Key！")
   elif not uploaded_files:
     st.error("請至少上傳一個 PDF 檔案！")
   else:
     with st.spinner("正在處理 PDF 並建立向量資料庫 (System 1)..."):
-      # 將上傳的 PDF 儲存到暫存資料夾
       pdf_paths = []
       os.makedirs("data", exist_ok=True)
       for uploaded_file in uploaded_files:
@@ -47,9 +63,12 @@ if initialize_btn:
           f.write(uploaded_file.getbuffer())
         pdf_paths.append(temp_path)
 
-      # 初始化 RAG 並處理
       try:
-        rag = PaperCompareRAG(api_key=api_key_input)
+        if use_cloudflare:
+          rag = PaperCompareRAG(api_key=cf_api_key, account_id=cf_account_id)
+        else:
+          rag = PaperCompareRAG(api_key=cf_api_key)
+
         num_chunks = rag.process_pdfs(pdf_paths)
         st.session_state.rag_system = rag
         st.success(
@@ -84,7 +103,10 @@ if st.button("開始比對分析"):
 
         with st.expander("查看引用的原始文件來源 (Source Chunks)"):
           for idx, doc in enumerate(sources):
-            st.markdown(f"**來源 {idx+1}: {doc.metadata.get('source_file')} (第 {doc.metadata.get('page', 0) + 1} 頁)**")
+            st.markdown(
+                f"**來源 {idx+1}: {doc.metadata.get('source_file')} (第"
+                f" {doc.metadata.get('page', 0) + 1} 頁)**"
+            )
             st.text(doc.page_content[:300] + "...")
       except Exception as e:
         st.error(f"執行比對時發生錯誤: {str(e)}")
