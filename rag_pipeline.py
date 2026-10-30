@@ -48,9 +48,11 @@ class PaperCompareRAG:
     """讀取多篇 PDF 論文，進行切塊並建立向量資料庫 (Chroma)"""
     all_docs = []
     for path in pdf_paths:
+      print("正在讀取論文：", path)
       if os.path.exists(path):
         loader = PyPDFLoader(path)
         docs = loader.load()
+        print("讀取到的頁面數量：", len(docs))
         for doc in docs:
           doc.metadata["source_file"] = os.path.basename(path)
         all_docs.extend(docs)
@@ -73,10 +75,25 @@ class PaperCompareRAG:
       )
 
     retriever = self.vectorstore.as_retriever(
-        search_type="similarity", search_kwargs={"k": 5}
+        search_type="similarity", search_kwargs={"k": 10}
     )
 
     source_documents = retriever.invoke(query)
+    # 將檢索結果寫入文字檔
+    with open("debug_retrieval.txt", "w", encoding="utf-8") as f:
+        f.write("========== 檢索結果統計 ==========\n")
+        f.write(f"總共檢索到 {len(source_documents)} 個片段\n")
+
+        for i, doc in enumerate(source_documents, 1):
+            f.write(f"\n第 {i} 個片段\n")
+            f.write(f"論文：{doc.metadata.get('source_file')}\n")
+            f.write(f"頁碼：{doc.metadata.get('page', 0) + 1}\n")
+            f.write(f"內容：{doc.page_content[:300]}\n")
+            f.write("-" * 50 + "\n")
+
+        f.write("\n========== 統計結束 ==========\n")
+
+    print("檢索統計已儲存至 debug_retrieval.txt")
 
     # 定義 System 1 的基礎 Prompt
     prompt_template = """
@@ -95,7 +112,18 @@ class PaperCompareRAG:
     prompt = PromptTemplate.from_template(prompt_template)
 
     def format_docs(docs):
-      return "\n\n".join(doc.page_content for doc in docs)
+      formatted_docs = []
+
+      for doc in docs:
+          source = doc.metadata.get("source_file", "未知論文")
+          page = doc.metadata.get("page", 0) + 1
+
+          formatted_docs.append(
+              f"【論文來源：{source}｜第 {page} 頁】\n"
+              f"{doc.page_content}"
+          )
+
+      return "\n\n".join(formatted_docs)
 
     rag_chain = (
         {"context": retriever | format_docs, "question": RunnablePassthrough()}

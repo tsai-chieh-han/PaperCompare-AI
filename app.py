@@ -39,6 +39,9 @@ with st.sidebar:
   uploaded_files = st.file_uploader(
       "請選擇要比較的 PDF 檔案（可多選）", type=["pdf"], accept_multiple_files=True
   )
+  if uploaded_files:
+    st.write("上傳檔案數量：", len(uploaded_files))
+    st.write("上傳的檔案名稱：", [f.name for f in uploaded_files])
 
   initialize_btn = st.button("初始化向量資料庫 (Process PDFs)")
 
@@ -57,11 +60,19 @@ if initialize_btn:
     with st.spinner("正在處理 PDF 並建立向量資料庫 (System 1)..."):
       pdf_paths = []
       os.makedirs("data", exist_ok=True)
-      for uploaded_file in uploaded_files:
-        temp_path = os.path.join("data", uploaded_file.name)
-        with open(temp_path, "wb") as f:
-          f.write(uploaded_file.getbuffer())
-        pdf_paths.append(temp_path)
+
+      for idx, uploaded_file in enumerate(uploaded_files, start=1):
+          # 為每篇論文建立獨立檔名，避免同名檔案互相覆蓋
+          original_name = os.path.basename(uploaded_file.name)
+          temp_name = f"paper_{idx}_{original_name}"
+          temp_path = os.path.join("data", temp_name)
+
+          with open(temp_path, "wb") as f:
+              f.write(uploaded_file.getbuffer())
+
+          pdf_paths.append(temp_path)
+
+          print(f"第 {idx} 篇論文已儲存：{temp_path}")
 
       try:
         if use_cloudflare:
