@@ -34,13 +34,6 @@ async def call_mcp_tool(tool_name, arguments, api_key, account_id=None):
   env["PYTHONUTF8"] = "1"
   env["PYTHONIOENCODING"] = "utf-8"
 
-    # 設定 MCP Server 啟動參數
-  server_params = StdioServerParameters(
-    command=sys.executable,
-    args=["-m", "mcp_servers.pdf_mcp_server"],
-    env=env,
-  ) 
-
   # 設定 MCP Server 啟動參數
   server_params = StdioServerParameters(
       command=sys.executable,
